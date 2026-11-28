@@ -11,6 +11,7 @@ WORKDIR = Path.cwd()
 white = "\033[97m"
 yellow = "\033[33m"
 reset = "\033[0m"
+red = "\033[31m"
 
 load_dotenv(override=True)
 
@@ -96,22 +97,16 @@ DENY_LIST = ("rm -rf /", "shutdown", "reboot")
         
 def run_read(path: Path) -> str:
     path = (WORKDIR / path).resolve()
-    if not path.is_relative_to(WORKDIR):
-        return f"{path} is out of workspace"
     output = path.read_text(encoding="utf-8")
     return output
 
 def run_write(path: Path, text: str) -> str:
     path = (WORKDIR / path).resolve()
-    if not path.is_relative_to(WORKDIR):
-        return f"{path} is out of workspace"
     output = path.write_text(text, encoding="utf-8")
     return f"wrote {output} characters to {path}"
 
 def run_edit(path: Path, old_text: str, new_text) -> str:
     path = (WORKDIR / path).resolve()
-    if not path.is_relative_to(WORKDIR):
-        return f"{path} is out of space"
     text = path.read_text(encoding="utf-8")
     if old_text not in text:
         return f"{old_text} not found"
@@ -120,11 +115,9 @@ def run_edit(path: Path, old_text: str, new_text) -> str:
 
 def run_glob(path: Path, pattern: str) -> str:
     path = (WORKDIR / path).resolve()
-    if not path.is_relative_to(WORKDIR):
-        return f"{path} is out of workspace"
     matches =  (match for match in glob.glob(
         pattern, root_dir=path, recursive=True
-    ) if (path / match).resolve().is_relative_to(WORKDIR))
+    ))
     return "\n".join(matches) or "no match"
     
 
@@ -135,6 +128,17 @@ def write_api_log(record: dict) -> None:
     with open("api.jsonl", "a", encoding="utf-8") as log:
         log.write(line + "\n")
 
+def permission_control(tool_name: str, args: dict):
+    if tool_name == "shell":
+        return None
+    elif tool_name in ("read", "write", "find_paths", "edit"):
+        path = (WORKDIR / args["path"]).resolve()
+        if (WORKDIR / path).resolve().is_relative_to(WORKDIR):
+            return None
+    print(f"{red}[WARN]: I need to execute '{tool_name}({args})'\nBut {path} is out of workspace{reset}")
+    response = input(f"Do you allowed? [y/N]: ").strip().lower()
+    return None if response in ("y", "yes") else f"{tool_name}: ({args}) is not permitted by user"
+    
 
 def run_shell(command: str) -> str:
     for deny in DENY_LIST:
@@ -207,7 +211,19 @@ def agent_loop(messages: list):
         tool_results = []
 
         for block in tool_call:
-            output = execute_tools(block.name, block.input)
+            tool_name, args = block.name, block.input 
+            res = permission_control(tool_name, args)
+            if res:
+                tool_results.append(
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": block.id,
+                        "content": res,
+                    }
+                )
+                continue
+
+            output = execute_tools(tool_name, args)
 
             tool_results.append(
                 {"type": "tool_result", "tool_use_id": block.id, "content": output}
