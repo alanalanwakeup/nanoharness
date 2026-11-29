@@ -95,17 +95,17 @@ client = Anthropic()
 
 DENY_LIST = ("rm -rf /", "shutdown", "reboot")
         
-def run_read(path: Path) -> str:
+def run_read(path: str) -> str:
     path = (WORKDIR / path).resolve()
     output = path.read_text(encoding="utf-8")
     return output
 
-def run_write(path: Path, text: str) -> str:
+def run_write(path: str, text: str) -> str:
     path = (WORKDIR / path).resolve()
     output = path.write_text(text, encoding="utf-8")
     return f"wrote {output} characters to {path}"
 
-def run_edit(path: Path, old_text: str, new_text) -> str:
+def run_edit(path: str, old_text: str, new_text) -> str:
     path = (WORKDIR / path).resolve()
     text = path.read_text(encoding="utf-8")
     if old_text not in text:
@@ -113,7 +113,7 @@ def run_edit(path: Path, old_text: str, new_text) -> str:
     path.write_text(text.replace(old_text, new_text, 1), encoding="utf-8")
     return f"edited {path}"
 
-def run_glob(path: Path, pattern: str) -> str:
+def run_glob(path: str, pattern: str) -> str:
     path = (WORKDIR / path).resolve()
     matches =  (match for match in glob.glob(
         pattern, root_dir=path, recursive=True
