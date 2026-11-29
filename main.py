@@ -5,6 +5,7 @@ from dotenv import load_dotenv
 import json
 from pathlib import Path
 import glob
+from runpy import run_path
 
 WORKDIR = Path.cwd()
 
@@ -153,6 +154,14 @@ def trigger_hook(event: str, *args):
             return result
     return None
 
+def load_extensions():
+    extensions_dir = Path(__file__).resolve().parent / "extensions"
+
+    for file_path in sorted(extensions_dir.glob("*.py")):
+        namespace = run_path(str(file_path))
+        setup = namespace["setup"]
+        setup(register_hook)
+
 def run_shell(command: str) -> str:
     for deny in DENY_LIST:
         if deny in command:
@@ -186,11 +195,7 @@ TOOL_HANDLERS = {
 
 def execute_tools(tool_name: str, args: dict) -> str:
     tool = TOOL_HANDLERS[tool_name]
-
-    if tool_name == "shell":
-        print(f"{white}$ {args["command"]}{reset}")
-    else:
-        print(f"{white}{tool_name} {yellow}{args["path"]}{reset}")
+    
     output = tool(**args)
     print(f"\033[090m{output}\033[0m\n")
     return output
@@ -239,6 +244,7 @@ def agent_loop(messages: list):
 if __name__ == "__main__":
     history = []
     register_hook("PreToolUse", permission_control)
+    load_extensions()
     while True:
         try:
             query = input("\033[036m> \033[0m").strip()
