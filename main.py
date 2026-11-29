@@ -138,7 +138,20 @@ def permission_control(tool_name: str, args: dict):
     print(f"{red}[WARN]: I need to execute '{tool_name}({args})'\nBut {path} is out of workspace{reset}")
     response = input(f"Do you allowed? [y/N]: ").strip().lower()
     return None if response in ("y", "yes") else f"{tool_name}: ({args}) is not permitted by user"
-    
+
+HOOKS = {
+    "PreToolUse": []
+}
+
+def register_hook(event: str, callback):
+    HOOKS[event].append(callback)
+
+def trigger_hook(event: str, *args):
+    for callback in HOOKS.get(event, []):
+        result = callback(*args)
+        if result is not None:
+            return result
+    return None
 
 def run_shell(command: str) -> str:
     for deny in DENY_LIST:
@@ -212,19 +225,11 @@ def agent_loop(messages: list):
 
         for block in tool_call:
             tool_name, args = block.name, block.input 
-            res = permission_control(tool_name, args)
-            if res:
-                tool_results.append(
-                    {
-                        "type": "tool_result",
-                        "tool_use_id": block.id,
-                        "content": res,
-                    }
-                )
-                continue
-
-            output = execute_tools(tool_name, args)
-
+            output = trigger_hook("PreToolUse", tool_name, args)
+            if output is not None:
+                pass
+            else:
+                output = execute_tools(tool_name, args)
             tool_results.append(
                 {"type": "tool_result", "tool_use_id": block.id, "content": output}
             )
@@ -233,6 +238,7 @@ def agent_loop(messages: list):
 
 if __name__ == "__main__":
     history = []
+    register_hook("PreToolUse", permission_control)
     while True:
         try:
             query = input("\033[036m> \033[0m").strip()
