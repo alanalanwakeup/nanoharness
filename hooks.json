@@ -1,0 +1,5 @@
+{
+    "PreToolUse": [
+        "hooks/tool_display.py"
+    ]
+}

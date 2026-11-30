@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 import glob
 from runpy import run_path
+import sys
+from functools import partial
 
 WORKDIR = Path.cwd()
 
@@ -31,29 +33,18 @@ TOOLS = [
         "description": "write text into a file.",
         "input_schema": {
             "type": "object",
-            "properties": {
-                "path": {
-                    "type": "string"
-                },
-                "text": {
-                    "type": "string"
-                }
-            },
-            "required": ["path", "text"]
-        }
+            "properties": {"path": {"type": "string"}, "text": {"type": "string"}},
+            "required": ["path", "text"],
+        },
     },
     {
         "name": "read",
         "description": "read content from a file.",
         "input_schema": {
             "type": "object",
-            "properties": {
-                "path": {
-                    "type": "string"
-                }
-            },
-            "required": ["path"]
-        }
+            "properties": {"path": {"type": "string"}},
+            "required": ["path"],
+        },
     },
     {
         "name": "edit",
@@ -61,18 +52,12 @@ TOOLS = [
         "input_schema": {
             "type": "object",
             "properties": {
-                "path": {
-                    "type": "string"
-                },
-                "old_text": {
-                    "type": "string"
-                },
-                "new_text": {
-                    "type": "string"
-                }
+                "path": {"type": "string"},
+                "old_text": {"type": "string"},
+                "new_text": {"type": "string"},
             },
-            "required": ["path", "old_text", "new_text"]
-        }
+            "required": ["path", "old_text", "new_text"],
+        },
     },
     {
         "name": "find_paths",
@@ -85,26 +70,29 @@ TOOLS = [
                 },
                 "pattern": {
                     "type": "string",
-                }
+                },
             },
-            "required": ["path", "pattern"]
-        }
-    }
+            "required": ["path", "pattern"],
+        },
+    },
 ]
 
 client = Anthropic()
 
 DENY_LIST = ("rm -rf /", "shutdown", "reboot")
-        
+
+
 def run_read(path: str) -> str:
     path = (WORKDIR / path).resolve()
     output = path.read_text(encoding="utf-8")
     return output
 
+
 def run_write(path: str, text: str) -> str:
     path = (WORKDIR / path).resolve()
     output = path.write_text(text, encoding="utf-8")
     return f"wrote {output} characters to {path}"
+
 
 def run_edit(path: str, old_text: str, new_text) -> str:
     path = (WORKDIR / path).resolve()
@@ -114,13 +102,12 @@ def run_edit(path: str, old_text: str, new_text) -> str:
     path.write_text(text.replace(old_text, new_text, 1), encoding="utf-8")
     return f"edited {path}"
 
+
 def run_glob(path: str, pattern: str) -> str:
     path = (WORKDIR / path).resolve()
-    matches =  (match for match in glob.glob(
-        pattern, root_dir=path, recursive=True
-    ))
+    matches = (match for match in glob.glob(pattern, root_dir=path, recursive=True))
     return "\n".join(matches) or "no match"
-    
+
 
 def write_api_log(record: dict) -> None:
     line = json.dumps(
@@ -129,6 +116,7 @@ def write_api_log(record: dict) -> None:
     with open("api.jsonl", "a", encoding="utf-8") as log:
         log.write(line + "\n")
 
+
 def permission_control(tool_name: str, args: dict):
     if tool_name == "shell":
         return None
@@ -136,16 +124,23 @@ def permission_control(tool_name: str, args: dict):
         path = (WORKDIR / args["path"]).resolve()
         if (WORKDIR / path).resolve().is_relative_to(WORKDIR):
             return None
-    print(f"{red}[WARN]: I need to execute '{tool_name}({args})'\nBut {path} is out of workspace{reset}")
+    print(
+        f"{red}[WARN]: I need to execute '{tool_name}({args})'\nBut {path} is out of workspace{reset}"
+    )
     response = input(f"Do you allowed? [y/N]: ").strip().lower()
-    return None if response in ("y", "yes") else f"{tool_name}: ({args}) is not permitted by user"
+    return (
+        None
+        if response in ("y", "yes")
+        else f"{tool_name}: ({args}) is not permitted by user"
+    )
 
-HOOKS = {
-    "PreToolUse": []
-}
+
+HOOKS = {"PreToolUse": []}
+
 
 def register_hook(event: str, callback):
     HOOKS[event].append(callback)
+
 
 def trigger_hook(event: str, *args):
     for callback in HOOKS.get(event, []):
@@ -155,11 +150,11 @@ def trigger_hook(event: str, *args):
     return None
 
 def load_extensions():
-    extensions_dir = Path(__file__).resolve().parent / "extensions"
+    extension_dir = Path(__file__).resolve().with_name("extensions")
 
-    for file_path in sorted(extensions_dir.glob("*.py")):
-        namespace = run_path(str(file_path))
-        setup = namespace["setup"]
+    for hook_script in sorted(extension_dir.glob("*.py")):
+        namesapce = run_path(str(hook_script))
+        setup = namesapce["setup"]
         setup(register_hook)
 
 def run_shell(command: str) -> str:
@@ -180,7 +175,7 @@ def run_shell(command: str) -> str:
         return f"Command time out after 120s"
     except OSError:
         return f"Could not execute command: {command}"
-    
+
     output = (res.stdout + res.stderr).strip()
     return output[:50000] if output else "(no output)"
 
@@ -190,16 +185,46 @@ TOOL_HANDLERS = {
     "read": run_read,
     "write": run_write,
     "edit": run_edit,
-    "find_paths": run_glob
+    "find_paths": run_glob,
 }
+
 
 def execute_tools(tool_name: str, args: dict) -> str:
     tool = TOOL_HANDLERS[tool_name]
-    
+
     output = tool(**args)
     print(f"\033[090m{output}\033[0m\n")
     return output
 
+
+
+
+def run_hook_script(script: Path, tool_name: str, args: dict):
+    message = {
+        "tool_name": tool_name,
+        "args": args
+    }
+
+    subprocess.run(
+        [sys.executable, str(script)],
+        input=json.dumps(message),
+        encoding="utf-8"
+    )
+
+
+def load_hook_scripts():
+    config_path = Path(__file__).resolve().with_name("hooks.json")
+    if not config_path.is_file():
+        return 
+
+    with config_path.open(encoding="utf-8") as file:
+        config = json.load(file)
+    def make_hook_callback(script: Path):
+        return lambda tool_name, args: run_hook_script(script, tool_name, args)
+    
+    for script_name in config.get("PreToolUse", []):
+        script = config_path.parent / script_name
+        register_hook("PreToolUse", make_hook_callback(script))
 
 def agent_loop(messages: list):
     while True:
@@ -229,7 +254,7 @@ def agent_loop(messages: list):
         tool_results = []
 
         for block in tool_call:
-            tool_name, args = block.name, block.input 
+            tool_name, args = block.name, block.input
             output = trigger_hook("PreToolUse", tool_name, args)
             if output is not None:
                 pass
@@ -244,14 +269,15 @@ def agent_loop(messages: list):
 if __name__ == "__main__":
     history = []
     register_hook("PreToolUse", permission_control)
-    load_extensions()
+    # load_extensions()
+    load_hook_scripts()
     while True:
         try:
             query = input("\033[036m> \033[0m").strip()
         except EOFError:
             break
         except KeyboardInterrupt:
-            print() #为了不让下一条终端提示符接在 CTRL + C 后面
+            print()  # 为了不让下一条终端提示符接在 CTRL + C 后面
             break
         if not query:
             continue
