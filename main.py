@@ -135,12 +135,11 @@ def permission_control(tool_name: str, args: dict):
     )
 
 
-HOOKS = {"PreToolUse": []}
+HOOKS = {"PreToolUse": [], "PostToolUse": []}
 
 
 def register_hook(event: str, callback):
     HOOKS[event].append(callback)
-
 
 def trigger_hook(event: str, *args):
     for callback in HOOKS.get(event, []):
@@ -193,23 +192,27 @@ def execute_tools(tool_name: str, args: dict) -> str:
     tool = TOOL_HANDLERS[tool_name]
 
     output = tool(**args)
-    print(f"\033[090m{output}\033[0m\n")
     return output
 
 
 
 
-def run_hook_script(script: Path, tool_name: str, args: dict):
+def run_hook_script(script: Path, tool_name: str, args: dict, output: str | None = None):
     message = {
         "tool_name": tool_name,
         "args": args
     }
+    if output is not None:
+        message["output"] = output
 
-    subprocess.run(
+    res = subprocess.run(
         [sys.executable, str(script)],
         input=json.dumps(message),
+        stdout=subprocess.PIPE if output is not None else None,
         encoding="utf-8"
     )
+    
+    return json.loads(res.stdout) if res.stdout else None
 
 
 def load_hook_scripts():
@@ -219,12 +222,12 @@ def load_hook_scripts():
 
     with config_path.open(encoding="utf-8") as file:
         config = json.load(file)
-    def make_hook_callback(script: Path):
-        return lambda tool_name, args: run_hook_script(script, tool_name, args)
-    
-    for script_name in config.get("PreToolUse", []):
-        script = config_path.parent / script_name
-        register_hook("PreToolUse", make_hook_callback(script))
+
+    for event in HOOKS:
+        for script_name in config.get(event, []):
+            script = config_path.parent / script_name
+            register_hook(event, partial(run_hook_script, script))
+            
 
 def agent_loop(messages: list):
     while True:
@@ -260,6 +263,10 @@ def agent_loop(messages: list):
                 pass
             else:
                 output = execute_tools(tool_name, args)
+                replacement = trigger_hook("PostToolUse", tool_name, args, output)
+                if replacement is not None:
+                    output = replacement
+                print(f"\033[090m{output}\033[0m\n")
             tool_results.append(
                 {"type": "tool_result", "tool_use_id": block.id, "content": output}
             )

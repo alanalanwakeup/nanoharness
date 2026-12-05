@@ -1,5 +1,8 @@
 {
     "PreToolUse": [
         "hooks/tool_display.py"
+    ],
+    "PostToolUse": [
+        "hooks/truncate_output.py"
     ]
 }
