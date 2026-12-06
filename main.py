@@ -8,6 +8,7 @@ import glob
 from runpy import run_path
 import sys
 from functools import partial
+import yaml
 
 WORKDIR = Path.cwd()
 
@@ -16,6 +17,9 @@ yellow = "\033[33m"
 reset = "\033[0m"
 red = "\033[31m"
 
+SKILL_DIR = WORKDIR / ".nano" / "skills"
+
+SYS = ""
 load_dotenv(override=True)
 
 TOOLS = [
@@ -187,6 +191,42 @@ TOOL_HANDLERS = {
     "find_paths": run_glob,
 }
 
+def discover_skills(path: Path) -> list[dict[str, str]]:
+    skills = []
+    for file in path.glob("*/SKILL.md"):
+        if file.is_file():
+            lines = file.read_text(encoding="utf-8").splitlines()
+            if lines and lines[0] == "---":
+                end = lines.index("---", 1)
+                frontmatter = "\n".join(lines[1:end])
+                metadata = yaml.safe_load(frontmatter)
+                name, description = metadata["name"], metadata["description"]
+                address = str(file.resolve())
+                skills.append({
+                    "name": name,
+                    "description": description,
+                    "address": address
+                })
+    return skills
+
+def format_skills_for_prompt(skills: list[dict[str, str]]) -> str:
+    if not skills:
+        return ""
+    lines = []
+    template = ("当用户的任务符合某个 Skill 的描述的时候，先用 read 读取对应的 SKILL.md，"
+    "再按其中的说明处理任务。如果说明引用了相关路径，以该SKILL.md 所有的目录为基准。")
+    lines.append(template)
+    for skill in skills:
+        lines.append("")
+        lines.append(f"- name: {skill['name']}")
+        lines.append(f"description: {skill['description']}")
+        lines.append(f"address: {skill['address']}")
+       
+    return "\n".join(lines)
+
+
+
+
 
 def execute_tools(tool_name: str, args: dict) -> str:
     tool = TOOL_HANDLERS[tool_name]
@@ -238,11 +278,12 @@ def agent_loop(messages: list):
                     "max_tokens": 4096,
                     "messages": messages,
                     "tools": TOOLS,
+                    "system": SYS
                 }
             }
         )
         response = client.messages.create(
-            messages=messages, model=os.getenv("MODEL_ID"), max_tokens=4096, tools=TOOLS
+            messages=messages, model=os.getenv("MODEL_ID"), max_tokens=4096, tools=TOOLS, system=SYS
         )
         write_api_log({"response": response})
         messages.append({"role": "assistant", "content": response.content})
@@ -276,6 +317,9 @@ if __name__ == "__main__":
     register_hook("PreToolUse", permission_control)
     # load_extensions()
     load_hook_scripts()
+    skills_list = discover_skills(SKILL_DIR)
+    load_skill_prompt = format_skills_for_prompt(skills_list)
+    SYS += load_skill_prompt
     while True:
         try:
             query = input("\033[036m> \033[0m").strip()
