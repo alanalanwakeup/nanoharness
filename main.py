@@ -263,10 +263,8 @@ def agent_loop(messages: list):
                 pass
             else:
                 output = execute_tools(tool_name, args)
-                replacement = trigger_hook("PostToolUse", tool_name, args, output)
-                if replacement is not None:
-                    output = replacement
-                print(f"\033[090m{output}\033[0m\n")
+                truncated = trigger_hook("PostToolUse", tool_name, args, output)
+                print(f"\033[090m{output}\033[0m\n") if truncated is None else print(f"\033[090m{truncated}\033[0m\n")
             tool_results.append(
                 {"type": "tool_result", "tool_use_id": block.id, "content": output}
             )
