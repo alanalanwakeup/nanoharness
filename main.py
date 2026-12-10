@@ -9,6 +9,10 @@ from runpy import run_path
 import sys
 from functools import partial
 import yaml
+import asyncio
+from mcp_tools import config, load_http_tools, load_tool_definition, call_tool
+
+MCP_TOOL_URLS = {}
 
 WORKDIR = Path.cwd()
 
@@ -128,6 +132,8 @@ def permission_control(tool_name: str, args: dict):
         path = (WORKDIR / args["path"]).resolve()
         if (WORKDIR / path).resolve().is_relative_to(WORKDIR):
             return None
+    else:
+            return None
     print(
         f"{red}[WARN]: I need to execute '{tool_name}({args})'\nBut {path} is out of workspace{reset}"
     )
@@ -229,10 +235,13 @@ def format_skills_for_prompt(skills: list[dict[str, str]]) -> str:
 
 
 def execute_tools(tool_name: str, args: dict) -> str:
-    tool = TOOL_HANDLERS[tool_name]
-
-    output = tool(**args)
-    return output
+    if tool_name in TOOL_HANDLERS:
+        tool = TOOL_HANDLERS[tool_name]
+        output = tool(**args)
+        return output
+    else:
+        url = MCP_TOOL_URLS[tool_name]
+        return asyncio.run(call_tool(url, tool_name, args))
 
 
 
@@ -320,6 +329,18 @@ if __name__ == "__main__":
     skills_list = discover_skills(SKILL_DIR)
     load_skill_prompt = format_skills_for_prompt(skills_list)
     SYS += load_skill_prompt
+    for server in config["mcpServers"].values():
+        if "url" not in server:
+            continue
+        url = server["url"]
+        definitions = asyncio.run(load_tool_definition(url))
+        TOOLS.extend(definitions)
+
+        for tool in definitions:
+            MCP_TOOL_URLS[tool["name"]] = url
+
+    print([tool["name"] for tool in TOOLS])
+
     while True:
         try:
             query = input("\033[036m> \033[0m").strip()
