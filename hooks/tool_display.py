@@ -11,6 +11,8 @@ args = message["args"]
 
 if tool_name == "shell":
     print(f"{white}$ {args["command"]}")
-else:
+elif "path" in args:
     print(f"{white}{tool_name}{yellow}({args["path"]}){reset}")
+else:
+    print(f"{white}{tool_name}{yellow}{json.dumps(args, ensure_ascii=False)}{reset}")
 
